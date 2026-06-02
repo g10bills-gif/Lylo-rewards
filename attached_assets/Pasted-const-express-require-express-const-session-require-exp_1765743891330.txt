@@ -1,0 +1,142 @@
+const express = require("express");
+const session = require("express-session");
+const bcrypt = require("bcryptjs");
+const app = express();
+
+// --- Config ---
+app.set("view engine", "ejs");
+app.use(express.urlencoded({ extended: true }));
+app.use(express.static("public"));
+
+app.use(
+  session({
+    secret: "super-secret-lylo-key",
+    resave: false,
+    saveUninitialized: false,
+  })
+);
+
+// --- In-memory store for prototype ---
+// Replace with database later
+const users = [];
+const products = [
+  { id: "p1", name: "Lylo Wellness Tea", price: 19.99, pointsPerPurchase: 50 },
+  { id: "p2", name: "Lylo Adaptogen Mix", price: 29.99, pointsPerPurchase: 80 },
+];
+const activities = [];
+const content = [
+  {
+    id: "r1",
+    type: "recipe",
+    title: "Morning Lylo Smoothie",
+    pointsReward: 20,
+  },
+  {
+    id: "w1",
+    type: "workout",
+    title: "10-min Lylo Mobility Flow",
+    pointsReward: 30,
+  },
+];
+
+// --- Helpers ---
+function requireLogin(req, res, next) {
+  if (!req.session.userId) return res.redirect("/login");
+  next();
+}
+
+function getUser(req) {
+  return users.find((u) => u.id === req.session.userId);
+}
+
+// --- Routes ---
+app.get("/", (req, res) => {
+  res.render("home", { user: getUser(req), products, content });
+});
+
+// Auth
+app.get("/login", (req, res) => {
+  res.render("login");
+});
+
+app.post("/login", async (req, res) => {
+  const { email, password } = req.body;
+  const user = users.find((u) => u.email === email);
+  if (!user) return res.redirect("/login");
+
+  const match = await bcrypt.compare(password, user.passwordHash);
+  if (!match) return res.redirect("/login");
+
+  req.session.userId = user.id;
+  res.redirect("/dashboard");
+});
+
+app.get("/register", (req, res) => {
+  res.render("register");
+});
+
+app.post("/register", async (req, res) => {
+  const { email, password } = req.body;
+  const passwordHash = await bcrypt.hash(password, 10);
+  const newUser = {
+    id: "u" + (users.length + 1),
+    email,
+    passwordHash,
+    points: 0,
+    createdAt: new Date(),
+  };
+  users.push(newUser);
+  req.session.userId = newUser.id;
+  res.redirect("/dashboard");
+});
+
+// Dashboard (points + activities)
+app.get("/dashboard", requireLogin, (req, res) => {
+  const user = getUser(req);
+  const myActivities = activities.filter((a) => a.userId === user.id);
+  res.render("dashboard", { user, activities: myActivities, content });
+});
+
+// Log an activity (recipe done, workout, breathing, share)
+app.post("/activity", requireLogin, (req, res) => {
+  const { type, referenceId } = req.body;
+  const user = getUser(req);
+  const item = content.find((c) => c.id === referenceId);
+  const points = item?.pointsReward || 10; // default if not found
+
+  user.points += points;
+
+  activities.push({
+    id: "act" + (activities.length + 1),
+    userId: user.id,
+    type,
+    referenceId,
+    pointsChange: points,
+    timestamp: new Date(),
+  });
+
+  res.redirect("/dashboard");
+});
+
+// Simulate a product purchase (later connect to real payment)
+app.post("/purchase", requireLogin, (req, res) => {
+  const { productId } = req.body;
+  const user = getUser(req);
+  const product = products.find((p) => p.id === productId);
+  if (!product) return res.redirect("/");
+
+  user.points += product.pointsPerPurchase;
+  activities.push({
+    id: "act" + (activities.length + 1),
+    userId: user.id,
+    type: "purchase",
+    referenceId: productId,
+    pointsChange: product.pointsPerPurchase,
+    timestamp: new Date(),
+  });
+
+  res.redirect("/dashboard");
+});
+
+const port = process.env.PORT || 3000;
+app.listen(port, () => console.log("Lylo app running on port " + port));
